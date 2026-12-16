@@ -30,11 +30,12 @@ import {
   savedServer,
   saveServer,
   endpoint,
-  roomCode,
   type Options,
 } from "./session";
 import { art, labels, intros, rules, lessons, examples } from "./content";
 import { Review } from "./Review";
+import { Lobby } from "./RoomDirectory";
+import { roomCode, isCode } from "./lobby";
 import { Table } from "./Table";
 import "./style.css";
 
@@ -50,11 +51,7 @@ const panels = ["游戏大厅", "博弈学堂", "对局记录"];
 const icons = [LayoutGrid, BookOpen, History];
 const randomName = () =>
   "玩家" + String(Math.floor(1000 + Math.random() * 9000));
-const invite = () =>
-  location.hash
-    .slice(1)
-    .toUpperCase()
-    .match(/^[A-Z0-9]{6}$/)?.[0] || "";
+const invite = () => location.hash.slice(1).match(/^[0-9]{4}$/)?.[0] || "";
 const getRecords = (): RecordItem[] =>
   JSON.parse(localStorage.getItem("zbl-history") || "[]");
 let audio: AudioContext | undefined;
@@ -143,6 +140,7 @@ function App() {
       () => localStorage.getItem("zbl-name") || randomName(),
     ),
     [code, setCode] = useState(invite);
+  const [listed, setListed] = useState(true);
   const [mute, setMute] = useState(localStorage.getItem("silent") === "1"),
     [reduce, setReduce] = useState(localStorage.getItem("motion") === "1");
   const [view, set] = useState<View>(),
@@ -202,19 +200,19 @@ function App() {
     ));
     x.start(resume);
   }
-  function enter(solo = false, join = false) {
+  function enter(solo = false, join = false, listingCode?: string) {
     if (!name.trim()) {
       alert("请填写昵称");
       return;
     }
-    if (join && !/^[A-Z0-9]{6}$/.test(code)) {
-      alert("请输入六位房间码");
+    if (join && !isCode(listingCode ?? code)) {
+      alert("请输入四位数字房间码");
       return;
     }
     localStorage.setItem("zbl-name", name.trim());
     let backend = "";
     try {
-      backend = solo ? "" : endpoint(join ? dest : url);
+      backend = solo ? "" : endpoint(join && !listingCode ? dest : url);
     } catch {
       alert("请检查联机地址");
       return;
@@ -222,7 +220,8 @@ function App() {
     open({
       server: backend,
       solo,
-      code: join ? code : roomCode(),
+      code: join ? (listingCode ?? code) : roomCode(),
+      listed: !join && !!backend && listed,
       create: !join,
       c: config(mode),
       name: name.trim(),
@@ -405,6 +404,13 @@ function App() {
                 {actions}
               </div>
             </section>
+            {savedServer() && (
+              <Lobby
+                key={savedServer()}
+                server={savedServer()}
+                join={(code) => enter(false, true, code)}
+              />
+            )}
             <div className="sectionTitle">
               <h2>游戏模式</h2>
               <small>
@@ -591,12 +597,21 @@ function App() {
                 <label>
                   房间码
                   <input
-                    placeholder="输入六位房间码"
+                    placeholder="输入四位数字房间码"
+                    inputMode="numeric"
+                    pattern="[0-9]{4}"
+                    required
+                    autoComplete="off"
                     value={code}
                     onChange={(e) =>
-                      setCode(e.target.value.trim().toUpperCase())
+                      setCode(
+                        e.target.value
+                          .normalize("NFKC")
+                          .replace(/[^0-9]/g, "")
+                          .slice(0, 4),
+                      )
                     }
-                    maxLength={6}
+                    maxLength={4}
                   />
                 </label>
               ) : (
@@ -617,12 +632,26 @@ function App() {
                   </div>
                 </>
               )}
+              {modal === "创建房间" && url && (
+                <label className="line">
+                  在大厅公开房间
+                  <input
+                    type="checkbox"
+                    checked={listed}
+                    onChange={(e) => setListed(e.target.checked)}
+                  />
+                </label>
+              )}
               <p>
                 {modal === "人机练习"
                   ? "本地练习，可搭配 1 至 7 位电脑对手。"
                   : defaultServer &&
                       (modal === "加入房间" ? dest : url) === defaultServer
-                    ? "默认使用云端联机，支持房间码和邀请链接。"
+                    ? modal === "创建房间"
+                      ? listed
+                        ? "大厅中的玩家可以直接加入，开局或满员后自动隐藏。"
+                        : "大厅不展示此房间，其他人仍可通过房间码或邀请链接加入。"
+                      : "输入好友分享的四位数字即可加入。"
                     : (modal === "加入房间" ? dest : url)
                       ? "连接服务器 " +
                         (modal === "加入房间" ? dest : url) +

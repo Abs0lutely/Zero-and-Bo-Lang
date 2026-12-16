@@ -1207,3 +1207,125 @@ main > section:not(.hero, .cards) {
     font-size: clamp(12px, 3.2vw, 15px);
   }
 }
+
+main > section.directory {
+  margin-top: 20px;
+  background: #18191c;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 20px;
+}
+.directoryTitle h2,
+.directoryTitle small,
+.roomList small {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.directoryTitle h2 {
+  font-size: 17px;
+  white-space: nowrap;
+}
+.directoryTitle h2 svg {
+  color: #ff6455;
+}
+.directoryTitle h2 span {
+  font: 600 14px Arial;
+  background: #303135;
+  border-radius: 8px;
+  padding: 3px 8px;
+}
+.directoryTitle small {
+  margin-left: auto;
+}
+.directoryTitle .icon svg {
+  width: 17px;
+}
+.roomList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 10px;
+  padding: 10px 0 6px;
+  max-height: 290px;
+  overflow-y: auto;
+}
+.roomList button {
+  justify-content: flex-start;
+  padding: 11px 14px;
+  gap: 12px;
+  text-align: left;
+  border-color: #38393c;
+  background: #212226;
+}
+.roomList img {
+  width: 48px;
+}
+.roomList b {
+  font-size: 16px;
+}
+.roomList small {
+  font-weight: 400;
+  font-size: 13px;
+  gap: 5px;
+}
+.roomList span small {
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.roomList button > small {
+  margin-left: auto;
+}
+.roomList small svg {
+  width: 16px;
+}
+.roomList strong {
+  background: #ef4032;
+  color: white;
+  padding: 7px 13px;
+  border-radius: 7px;
+  font-size: 14px;
+}
+@media (max-width: 700px) {
+  main > section.directory {
+    padding: 9px 12px;
+    margin-top: 14px;
+  }
+  .directoryTitle {
+    flex-wrap: wrap;
+    gap: 0 4px;
+  }
+  .directoryTitle h2 {
+    font-size: 16px;
+  }
+  .directoryTitle .icon {
+    margin-left: 4px;
+  }
+  .directoryTitle small {
+    font-size: 12px;
+  }
+  .directoryTitle small:not(:last-child) {
+    max-width: 46%;
+    text-align: right;
+  }
+  .roomList button {
+    padding: 10px;
+    gap: 8px;
+  }
+  .roomList img {
+    width: 36px;
+  }
+  .roomList strong {
+    padding: 7px 10px;
+  }
+}
+@media (max-width: 370px) {
+  .directoryTitle small {
+    order: 3;
+    width: 100%;
+    max-width: none !important;
+    margin: 0 0 5px;
+  }
+  .roomList img {
+    display: none;
+  }
+}

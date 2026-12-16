@@ -3,7 +3,8 @@ import { strict as assert } from "node:assert";
 import { uid, lock, type View, type Cmd } from "../src/room";
 import { range, config, sum } from "../src/game";
 const url = process.env.GAME_URL || "ws://127.0.0.1:8899";
-const code = uid().slice(0, 6).toUpperCase();
+import { roomCode } from "../src/lobby";
+const code = roomCode();
 const c = { ...config(2), talk: 2, rounds: 1 };
 function client(i: number) {
   const ws = new WebSocket(url + "/room/" + code);

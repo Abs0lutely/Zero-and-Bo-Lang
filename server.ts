@@ -1,15 +1,31 @@
 // Optional dedicated host. Terminate TLS at the reverse proxy and use VITE_GAME_SERVER=wss://...
 import { WebSocketServer, WebSocket } from "ws";
+import { listing, isCode } from "./src/lobby";
 import { Room, hash, settings } from "./src/room";
 const wss = new WebSocketServer({
   port: Number(process.env.PORT || 8787),
   maxPayload: 4096,
 });
+const watchers = new Set<WebSocket>();
 class Host {
+  constructor(readonly code: string) {}
+  published = "";
+  entry() {
+    return listing(this.room, this.code, new Set(this.peers.keys()));
+  }
+  announce() {
+    const room = this.entry();
+    const next = room ? JSON.stringify(room) : "";
+    if (next === this.published) return;
+    this.published = next;
+    const payload = JSON.stringify({ code: this.code, room });
+    for (const ws of watchers) if (ws.readyState === 1) ws.send(payload);
+  }
   room = new Room();
   peers = new Map<string, WebSocket>();
   touched = Date.now();
   broadcast() {
+    this.announce();
     for (const [id, ws] of this.peers) {
       if (!this.room.s.ps.some((q) => q.id === id)) {
         ws.send(JSON.stringify({ exit: true, error: "你已被移出房间" }));
@@ -20,7 +36,22 @@ class Host {
   }
 }
 const rooms = new Map<string, Host>();
-wss.on("connection", (ws) => {
+wss.on("connection", (ws, request) => {
+  if (request.url === "/lobby") {
+    watchers.add(ws);
+    ws.on("close", () => watchers.delete(ws));
+    ws.on("error", () => ws.terminate());
+    ws.on("message", () => ws.close(1008, "Read only"));
+    ws.send(
+      JSON.stringify({
+        rooms: [...rooms.values()]
+          .map((r) => r.entry())
+          .filter(Boolean)
+          .reverse(),
+      }),
+    );
+    return;
+  }
   let h: Host | undefined,
     id = "",
     t = 0,
@@ -43,19 +74,30 @@ wss.on("connection", (ws) => {
       const a = JSON.parse(raw.toString());
       if (!h) {
         if (
-          !/^[A-Z0-9]{6}$/.test(a.code) ||
+          !isCode(a.code) ||
+          request.url !== "/room/" + a.code ||
           !/^[a-f0-9]{32}$/.test(a.token) ||
           !settings(a.c)
         )
           throw Error("房间参数无效");
         id = hash(a.token);
         let host = rooms.get(a.code);
-        if (!host) {
+        if (!host || !host.room.s.ps.length) {
           if (!a.create) throw Error("房间不存在");
-          host = new Host();
+          host = new Host(a.code);
+          host.room.listed = a.listed === true;
           host.room.s.c = a.c;
-        } else if (a.create && !host.room.s.ps.some((p) => p.id === id))
-          throw Error("房间码已占用");
+        } else if (a.create && !host.room.s.ps.some((p) => p.id === id)) {
+          ws.send(
+            JSON.stringify({
+              taken: true,
+              error: "房间码已占用，请重新创建",
+              exit: true,
+            }),
+          );
+          ws.close();
+          return;
+        }
         host.room.join(id, a.name);
         h = host;
         rooms.set(a.code, h);
@@ -73,6 +115,7 @@ wss.on("connection", (ws) => {
       h.peers.delete(id);
       h.room.disconnect(id, Date.now());
       h.touched = Date.now();
+      h.announce();
     }
   });
 });

@@ -1,3 +1,4 @@
+import { roomCode } from "./lobby";
 import Peer, { type DataConnection } from "peerjs";
 import { Room, hash, uid, lock, type View, type Cmd } from "./room";
 import { type Config, type Move } from "./game";
@@ -44,16 +45,12 @@ const peerOptions = env.VITE_PEER_PORT
       path: "/",
     }
   : {};
-export const roomCode = () =>
-  Array.from(
-    crypto.getRandomValues(new Uint8Array(6)),
-    (b) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 32],
-  ).join("");
 export type Options = {
   server: string;
   code: string;
   create: boolean;
   solo: boolean;
+  listed: boolean;
   c: Config;
   name: string;
   token: string;
@@ -72,6 +69,13 @@ export class Session {
   clients = new Map<string, DataConnection>();
   timer = 0;
   retry = 0;
+  collisions = 0;
+  retryCode() {
+    if (!this.opt.create || this.current || this.collisions++ >= 10)
+      return false;
+    this.opt.code = roomCode();
+    return true;
+  }
   current?: View;
   closed = false;
   ready = false;
@@ -117,14 +121,21 @@ export class Session {
     ws.onopen = () => ws.send(JSON.stringify(this.opt));
     ws.onmessage = (e) => {
       try {
-        this.packet(JSON.parse(e.data));
+        if (this.ws !== ws || this.closed) return;
+        const packet = JSON.parse(e.data);
+        if (packet.taken && this.retryCode()) {
+          ws.close();
+          this.connectServer();
+          return;
+        }
+        this.packet(packet);
       } catch {
         this.status("服务器消息格式错误");
         this.stop();
       }
     };
     ws.onclose = () => {
-      if (!this.closed) this.reconnect();
+      if (this.ws === ws && !this.closed) this.reconnect();
     };
   }
   connectPeer(lead: boolean) {
@@ -155,6 +166,12 @@ export class Session {
     peer.on("error", (e) => {
       if (this.room && this.ready) {
         this.alert("信令暂时中断，已连接的玩家可继续游戏");
+        return;
+      }
+      if (e.type === "unavailable-id" && lead && this.retryCode()) {
+        failed = true;
+        peer.destroy();
+        this.connectPeer(true);
         return;
       }
       if (e.type === "unavailable-id" && this.current) {

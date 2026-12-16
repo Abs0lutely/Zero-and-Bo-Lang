@@ -1,23 +1,63 @@
 import { DurableObject } from "cloudflare:workers";
 import { Room, hash, settings } from "../src/room";
 
-type Env = { ROOMS: DurableObjectNamespace<GameRoom> };
+import { listing, isCode } from "../src/lobby";
+import { Lobby } from "./lobby";
+export { Lobby };
+type Env = {
+  ROOMS: DurableObjectNamespace<GameRoom>;
+  LOBBY: DurableObjectNamespace<Lobby>;
+};
 type Seat = { id: string; at: number; count: number };
 const expiry = 30 * 60 * 1000;
 export default {
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url);
     if (url.pathname === "/health")
-      return Response.json({ ok: true, protocol: 1 });
+      return Response.json({ ok: true, protocol: 1, lobby: true });
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       return new Response("Zero Sum · WebSocket required", { status: 426 });
-    const code = url.pathname.match(/^\/room\/([A-Z0-9]{6})$/)?.[1];
+    if (url.pathname === "/lobby")
+      return env.LOBBY.getByName("public").fetch(request);
+    // Let existing six-character rooms finish, without listing them.
+    const code = url.pathname.match(/^\/room\/([0-9]{4}|[A-Z0-9]{6})$/)?.[1];
     if (!code) return new Response("Bad room code", { status: 400 });
     return env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(request);
   },
 } satisfies ExportedHandler<Env>;
 export class GameRoom extends DurableObject<Env> {
   room = new Room();
+  code = "";
+  published = "";
+  updates = Promise.resolve();
+  announce() {
+    if (!isCode(this.code)) return;
+    const code = this.code;
+    const entry = listing(
+      this.room,
+      code,
+      new Set(this.sockets().map((ws) => this.seat(ws).id)),
+    );
+    const next = entry ? JSON.stringify(entry) : "";
+    if (next === this.published) return;
+    this.published = next;
+    // Serialize successive changes, even if the game receives several actions
+    // before the directory acknowledges the first one.
+    this.updates = this.updates.then(async () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await this.env.LOBBY.getByName("public").update(code, entry);
+          return;
+        } catch (err) {
+          if (attempt === 2) {
+            this.published = "retry";
+            console.error(err);
+          }
+        }
+      }
+    });
+    this.ctx.waitUntil(this.updates);
+  }
   timer?: ReturnType<typeof setTimeout>;
   last = 0;
   constructor(ctx: DurableObjectState, env: Env) {
@@ -25,6 +65,7 @@ export class GameRoom extends DurableObject<Env> {
     this.ctx.blockConcurrencyWhile(async () => {
       const snapshot = await ctx.storage.get<{
         data: Room;
+        code?: string;
         removed: string[];
         last: number;
       }>("snapshot");
@@ -33,10 +74,13 @@ export class GameRoom extends DurableObject<Env> {
           knocked: new Set(snapshot.removed),
         });
         this.last = snapshot.last;
+        this.code = snapshot.code || "";
+        if (this.room.listed) this.published = "restore";
       }
     });
   }
-  async fetch() {
+  async fetch(request: Request) {
+    this.code = new URL(request.url).pathname.split("/").at(-1)!;
     if (this.ctx.getWebSockets().length >= 18)
       return new Response("Room full", { status: 429 });
     const pair = new WebSocketPair();
@@ -65,15 +109,29 @@ export class GameRoom extends DurableObject<Env> {
     try {
       const a = JSON.parse(message);
       if (!meta.id) {
-        if (!/^[a-f0-9]{32}$/.test(a.token) || !settings(a.c))
+        if (
+          a.code !== this.code ||
+          !/^[a-f0-9]{32}$/.test(a.token) ||
+          !settings(a.c)
+        )
           throw Error("房间参数无效");
         const id = hash(a.token),
           s = this.room.s;
         if (!s.ps.length) {
           if (!a.create) throw Error("房间不存在或已过期");
-          s.c = a.c;
-        } else if (a.create && !s.ps.some((p) => p.id === id))
-          throw Error("房间已存在");
+          this.room = new Room(a.c);
+          this.room.listed = a.listed === true && isCode(this.code);
+        } else if (a.create && !s.ps.some((p) => p.id === id)) {
+          ws.send(
+            JSON.stringify({
+              taken: true,
+              exit: true,
+              error: "房间码已占用，请重新创建",
+            }),
+          );
+          ws.close(4000, "Taken");
+          return;
+        }
         this.room.join(id, a.name);
         for (const other of this.sockets())
           if (other !== ws && this.seat(other).id === id)
@@ -102,12 +160,14 @@ export class GameRoom extends DurableObject<Env> {
     this.webSocketClose(ws);
   }
   sync() {
+    this.announce();
     this.last = Date.now();
     const { knocked, ...data } = this.room;
     this.ctx.storage.put("snapshot", {
       data,
       removed: [...knocked].slice(-128),
       last: this.last,
+      code: this.code,
     });
     for (const ws of this.sockets()) {
       const id = this.seat(ws).id;
@@ -157,6 +217,7 @@ export class GameRoom extends DurableObject<Env> {
     }
     if (!this.sockets().some((ws) => this.seat(ws).id)) {
       if (now - this.last >= expiry) {
+        this.announce();
         this.ctx.storage.deleteAll();
         this.room = new Room();
         this.last = 0;

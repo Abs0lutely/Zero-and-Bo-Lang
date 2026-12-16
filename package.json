@@ -11,7 +11,8 @@
     "worker:dev": "wrangler dev --local",
     "worker:build": "tsc -p worker && wrangler deploy --dry-run --outdir=dist/worker",
     "worker:deploy": "wrangler deploy",
-    "test:online": "node --import tsx test/online.ts"
+    "test:online": "node --import tsx test/online.ts",
+    "test:directory": "node --import tsx test/directory.ts"
   },
   "dependencies": {
     "@noble/hashes": "^2.0.1",

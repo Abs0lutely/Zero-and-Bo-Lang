@@ -68,6 +68,7 @@ function insist(ok: unknown, msg = "操作无效") {
   if (!ok) throw new Error(msg);
 }
 export class Room {
+  listed = false;
   s: State = {
     host: "",
     phase: "lobby",

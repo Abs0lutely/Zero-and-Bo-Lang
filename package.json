@@ -6,8 +6,12 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "tsx --test test/*.test.ts",
-    "server": "tsx server.ts"
+    "test": "node --import tsx --test test/*.test.ts",
+    "server": "tsx server.ts",
+    "worker:dev": "wrangler dev --local",
+    "worker:build": "tsc -p worker && wrangler deploy --dry-run --outdir=dist/worker",
+    "worker:deploy": "wrangler deploy",
+    "test:online": "node --import tsx test/online.ts"
   },
   "dependencies": {
     "@noble/hashes": "^2.0.1",

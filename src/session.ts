@@ -20,8 +20,21 @@ export function endpoint(raw: string) {
     throw Error("请输入有效的 wss:// 服务地址");
   return url.origin;
 }
-export const server =
-  localStorage.getItem("zbl-server") ?? env.VITE_GAME_SERVER ?? "";
+export const defaultServer = endpoint(
+  env.VITE_GAME_SERVER ??
+    (env.PROD ? "wss://zero-and-bo-lang.bakshade.workers.dev" : ""),
+);
+// Older versions wrote an empty entry even when only the nickname changed.
+export function savedServer(): string {
+  const stored = localStorage.getItem("zbl-server");
+  return stored === "direct" ? "" : stored || defaultServer;
+}
+export function saveServer(value: string) {
+  const url = endpoint(value);
+  if (url === defaultServer) localStorage.removeItem("zbl-server");
+  else localStorage.setItem("zbl-server", url || "direct");
+  return url;
+}
 const prefix = "zbl-v1-";
 const peerOptions = env.VITE_PEER_PORT
   ? {

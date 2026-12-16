@@ -24,7 +24,15 @@ import {
 } from "lucide-react";
 import { modes, config, defaults, styles, range, fmt } from "./game";
 import { uid, type View, type Summary } from "./room";
-import { Session, server, endpoint, roomCode, type Options } from "./session";
+import {
+  Session,
+  defaultServer,
+  savedServer,
+  saveServer,
+  endpoint,
+  roomCode,
+  type Options,
+} from "./session";
 import { art, labels, intros, rules, lessons, examples } from "./content";
 import { Review } from "./Review";
 import { Table } from "./Table";
@@ -123,7 +131,7 @@ function Learn({ m }: { m: number }) {
   );
 }
 function App() {
-  const [url, urlTo] = useState<string>(server);
+  const [url, urlTo] = useState<string>(savedServer);
   const source = invite()
     ? new URLSearchParams(location.search).get("server")
     : null;
@@ -488,7 +496,7 @@ function App() {
         <Modal
           title={modal === "玩法介绍" ? modes[mode] : modal}
           close={() => {
-            urlTo(localStorage.getItem("zbl-server") ?? server);
+            urlTo(savedServer());
             show("");
           }}
         >
@@ -520,6 +528,12 @@ function App() {
                       onChange={(e) => urlTo(e.target.value)}
                     />
                   </label>
+                  {defaultServer && url !== defaultServer && (
+                    <button onClick={() => urlTo(defaultServer)}>
+                      <RotateCcw />
+                      恢复默认服务器
+                    </button>
+                  )}
                 </>
               )}
               <label className="line">
@@ -538,9 +552,7 @@ function App() {
                 className="red wide"
                 onClick={() => {
                   try {
-                    const dest = endpoint(url);
-                    localStorage.setItem("zbl-server", dest);
-                    urlTo(dest);
+                    if (!active) urlTo(saveServer(url));
                   } catch {
                     alert("请输入有效的 wss:// 服务地址");
                     return;
@@ -608,11 +620,14 @@ function App() {
               <p>
                 {modal === "人机练习"
                   ? "本地练习，可搭配 1 至 7 位电脑对手。"
-                  : (modal === "加入房间" ? dest : url)
-                    ? "连接服务器 " +
-                      (modal === "加入房间" ? dest : url) +
-                      "，请确认来源可信。"
-                    : "好友直连，房主请保持页面在线。网络环境可能影响连接与抢夺先后。"}
+                  : defaultServer &&
+                      (modal === "加入房间" ? dest : url) === defaultServer
+                    ? "默认使用云端联机，支持房间码和邀请链接。"
+                    : (modal === "加入房间" ? dest : url)
+                      ? "连接服务器 " +
+                        (modal === "加入房间" ? dest : url) +
+                        "，请确认来源可信。"
+                      : "好友直连，房主请保持页面在线。网络环境可能影响连接与抢夺先后。"}
               </p>
               <button className="red wide" type="submit">
                 {modal === "人机练习" ? "设置练习" : modal}

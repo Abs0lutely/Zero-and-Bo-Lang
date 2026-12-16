@@ -53,7 +53,7 @@ assert.equal(host.get().locked.length, 0);
 players.forEach((p, i) => {
   if (i !== 1) p.seal();
 });
-await wait(() => players.every((p) => p.get().phase === "end"));
+await readyAll();
 for (const p of players) {
   const { logs, ps } = p.get();
   assert.equal(logs.length, 1);
@@ -66,7 +66,7 @@ await wait(() =>
   players.every((p) => p.get().phase === "turn" && p.get().c.variant === 1),
 );
 players.forEach((p) => p.seal());
-await wait(() => players.every((p) => p.get().phase === "end"));
+await readyAll();
 players.forEach((p) => {
   assert.equal(p.get().before?.logs.length, 1);
   p.ws.close();
@@ -74,3 +74,16 @@ players.forEach((p) => {
 console.log(
   "8 seats · isolation · commit/reveal · fractional transfers · repeat experiment passed",
 );
+
+async function readyAll() {
+  await wait(() => players.every((p) => p.get().phase === "show"));
+  host.send({ type: "next" });
+  await wait(() => host.get().locked.length === 1);
+  assert.ok(
+    players
+      .slice(1)
+      .every((p) => p.get().phase === "show" && !p.get().locked.length),
+  );
+  players.slice(1).forEach((p) => p.send({ type: "next" }));
+  await wait(() => players.every((p) => p.get().phase === "end"));
+}

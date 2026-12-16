@@ -259,6 +259,7 @@ export class Session {
   lead() {
     const o = this.opt,
       r = (this.room = new Room(o.c));
+    r.manualReveal = o.solo;
     if (this.current) r.restore(this.current, this.id, Date.now());
     else {
       r.join(this.id, o.name);

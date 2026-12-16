@@ -1329,3 +1329,74 @@ main > section.directory {
     display: none;
   }
 }
+.grab.preparing:disabled {
+  background: #394557;
+  color: #d4dfed;
+  border-color: #505c72;
+  opacity: 1;
+  box-shadow: none !important;
+}
+.hint-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 14px;
+}
+.hint-toggle input {
+  margin: 0;
+}
+.history {
+  margin-top: 20px;
+}
+.history table {
+  width: 100%;
+  margin: 10px 0;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.history th,
+.history td {
+  text-align: right;
+  padding: 6px 3px;
+  border-bottom: 1px solid #343538;
+}
+.history th,
+.frequencies b {
+  color: #aab3c4;
+  font-weight: 500;
+}
+.history th:first-child,
+.history td:first-child {
+  text-align: left;
+  max-width: 110px;
+  overflow-wrap: anywhere;
+}
+.frequencies {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  margin: 10px 0;
+}
+.frequencies span {
+  text-align: center;
+  padding: 5px 0;
+  background: #242529;
+  border-radius: 6px;
+  font-weight: 700;
+}
+.frequencies b {
+  display: block;
+  font-size: 12px;
+}
+.history summary,
+.review summary,
+.reveal p {
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+.round-personal {
+  display: block;
+  margin-top: 4px;
+  font-weight: 400;
+}

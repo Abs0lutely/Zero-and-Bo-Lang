@@ -121,3 +121,55 @@ test("timeouts, transfer, moderation, emoji-only, player capacity", () => {
   range(8).forEach((i) => lobby.join(String(i), "玩家"));
   assert.throws(() => lobby.join("9", "第九人"));
 });
+test("solo pauses even after the final reveal, and names survive mode changes", () => {
+  const r = new Room({ ...config(4), rounds: 2 });
+  r.manualReveal = true;
+  r.join("a", "甲");
+  for (let k = 0; k < 7; k++) r.act("a", { type: "bot", style: 3 });
+  const names = r.s.ps.map((p) => p.name);
+  assert.equal(new Set(names).size, 8);
+  assert.ok(names.every((n) => !/[0-9]/.test(n)));
+  r.act("a", { type: "start" }, 0);
+  for (let k = 0; k < 2; k++) {
+    r.tick(r.s.until);
+    assert.equal(r.s.phase, "show");
+    r.tick(1e6);
+    assert.equal(r.s.phase, "show");
+    r.act("a", { type: "next" }, 1e6);
+    assert.equal(r.s.phase, k === 0 ? "turn" : "end");
+  }
+  r.act("a", { type: "back" });
+  r.act("a", { type: "set", c: config(2) });
+  r.act("a", { type: "bot", style: 0, id: r.s.ps[1].id });
+  assert.deepEqual(
+    r.s.ps.map((p) => p.name),
+    names,
+  );
+});
+test("online requires all humans or deadline for each reveal, including the final one", () => {
+  const r = game(0);
+  r.s.c.rounds = 2;
+  r.tick(r.s.until);
+  const deadline = r.s.until;
+  for (let k = 0; k < 2; k++) r.act("a", { type: "next" }, deadline - 1);
+  assert.equal(r.s.phase, "show");
+  assert.deepEqual(r.view("b").locked, ["a"]);
+  r.act("b", { type: "next" }, deadline - 1);
+  assert.equal(r.s.phase, "turn");
+  assert.deepEqual(r.view("a").locked, []);
+  r.tick(r.s.until);
+  assert.equal(r.s.phase, "show");
+  r.tick(r.s.until);
+  assert.equal(r.s.phase, "end");
+  assert.equal(r.s.logs.length, 2);
+});
+test("cycle timeout samples all three actions", (t) => {
+  const r = game(4);
+  const random = t.mock.method(Math, "random", () => 0);
+  for (const v of [0, 1, 2]) {
+    random.mock.mockImplementation(() => (v + 0.5) / 3);
+    r.finish(r.s.until);
+    assert.deepEqual(r.s.logs.at(-1)?.moves[0], [v]);
+    r.tick(r.s.until);
+  }
+});

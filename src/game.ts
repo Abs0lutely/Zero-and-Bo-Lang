@@ -164,6 +164,280 @@ export function settle(c: Config, moves: Move[], target = 0) {
   return d;
 }
 export type Plan = { move: Move; why: string; delay: number };
+
+const between = (low: number, high: number) =>
+  low + Math.random() * (high - low);
+const clamp = (v: number, lo: number, hi: number) =>
+  Math.max(lo, Math.min(hi, v));
+function weighted(weights: number[]) {
+  let draw = Math.random() * sum(weights);
+  for (const [j, w] of weights.entries()) if ((draw -= w) < 0) return j;
+  return weights.length - 1;
+}
+function median(values: number[]) {
+  const a = [...values].sort((x, y) => x - y);
+  return (a[Math.floor((a.length - 1) / 2)] + a[Math.floor(a.length / 2)]) / 2;
+}
+function plan(move: Move, why: string, delay = 650 + rand(1300)): Plan {
+  return { move, why, delay };
+}
+
+function bid(
+  c: Config,
+  budget: number,
+  remaining: number,
+  target: number,
+  hist: number[],
+  style: number,
+) {
+  const value = target / c.rounds;
+  const fair = (budget / remaining) * ((2 * target) / (c.rounds + 1));
+  // A single overbid must not inflate a whole table's subsequent bids.
+  const market = hist.length ? median(hist) : fair;
+  const anchor = 0.65 * fair + 0.35 * clamp(market, 0.5 * fair, 1.5 * fair);
+  const cap = Math.min(
+    budget,
+    Math.ceil((style === 2 ? 12 : 19) + value * (style === 2 ? 26 : 36)),
+  );
+  if (remaining === 1) {
+    const reserve = Math.round(
+      budget * between(0, [0.14, 0.33, 0.45, 0.22][style]),
+    );
+    const amount = Math.min(budget - reserve, style === 2 ? cap : budget);
+    return plan(
+      [amount],
+      "末轮在剩余预算内竞价，留下 " + (budget - amount) + " 枚筹码。",
+    );
+  }
+  const amount = Math.min(
+    cap,
+    Math.round(
+      [
+        fair * between(1.02, 1.68),
+        fair * between(0.52, 1.04),
+        fair * between(0.1, 1.85),
+        anchor * between(0.81, 1.29),
+      ][style],
+    ),
+  );
+  return plan(
+    [amount],
+    [
+      "以目标价值为基准，增加竞争投入。",
+      "按剩余轮数分摊预算，留出余量。",
+      "按目标价值随机出价，本轮上限 " + cap + " 枚。",
+      hist.length
+        ? "以近期对手出价中位数 " +
+          market +
+          " 为参考，用目标价值和预算约束出价。"
+        : "按目标价值与每轮预算试探。",
+    ][style],
+  );
+}
+
+function mind(c: Config, n: number, recent: Log[], i: number, style: number) {
+  const next = (i + 1) % n,
+    prev = (i + n - 1) % n;
+  const equilibrium = c.variant ? 0.5 : 0.4;
+  const conceal = recent.map((l) => l.moves[next][0]),
+    guesses = recent.map((l) => l.moves[prev][1]);
+  const twice = (f: (l: Log) => boolean) =>
+    recent.length >= 2 && recent.slice(-2).every(f);
+  const exposed = twice((l) => l.moves[i][0] === l.moves[prev][1]);
+  const missed = twice((l) => l.moves[i][1] !== l.moves[next][0]);
+  // Shrink small samples toward equilibrium. Hiding avoids the previous
+  // neighbour's bias, guessing follows the next neighbour's bias.
+  const bias = (a: number[]) =>
+    (count(a, 0) - equilibrium * a.length) / (a.length + 2);
+  const strength = [0.46, 0.52, 0.2, 0.92][style];
+  const drift = [0.14, -0.12, 0.03, 0][style] / (1 + recent.length);
+  const left = (p: number) => (Math.random() < clamp(p, 0.12, 0.88) ? 0 : 1);
+  const hide = left(
+    equilibrium + drift - (strength + (exposed ? 0.42 : 0)) * bias(guesses),
+  );
+  const guess = left(
+    equilibrium + drift + (strength + (missed ? 0.42 : 0)) * bias(conceal),
+  );
+  return plan(
+    [hide, guess],
+    (exposed ? "连续被猜中，加强对上家偏好的规避。" : "") +
+      (missed ? "连续猜错，加大下家近期藏位的权重。" : "") +
+      "以左侧 " +
+      Math.round(equilibrium * 100) +
+      "% 为基准，分别随机决定藏位与预测。",
+  );
+}
+
+function grab(c: Config, n: number, recent: Log[], i: number, style: number) {
+  const floor = 1000 + rand(601);
+  const limit = c.seconds * 1000;
+  const typical = recent.length ? median(recent.map((l) => l.elapsed)) : 2600;
+  const lead = rand(181);
+  // Partial adjustment with an independent baseline prevents the observed
+  // minimum of a group from becoming the next group's common target.
+  const adjusted =
+    between(1300, 4750) * 0.8 + 0.2 * clamp(typical, 1500, 5000) - lead;
+  const conservative =
+    n > 2
+      ? between(1200, Math.max(3500, 5400 - 200 * n))
+      : between(1700, limit * 0.66);
+  const time = [
+    between(1010, 3740),
+    conservative,
+    between(1000, 4800),
+    Math.max(floor, adjusted),
+  ][style];
+  const relax = (recent.at(-1)?.delta[i] ?? 0) > 0 ? rand(950) : 0;
+  const delay = Math.round(Math.min(limit - 1, time + relax));
+  return plan(
+    [1],
+    [
+      "偏早出手，同时随机改变等待时间。",
+      "保留等待收益，按参与人数限制最长等待。",
+      "在可抢时间窗内随机出手。",
+      "参考近期结束时间的中位数，随机设定下限，最多提前 180 毫秒。",
+    ][style] + (relax ? "上轮获胜，本轮多等片刻。" : ""),
+    delay,
+  );
+}
+
+function unique(
+  c: Config,
+  recent: Log[],
+  hist: number[],
+  i: number,
+  style: number,
+) {
+  const limit = c.variant ? 10 : 20;
+  const repeated =
+    recent.length >= 2 &&
+    recent[0].moves.some(
+      (_, j) => j !== i && recent.slice(-2).every((l) => l.moves[j][0] === 1),
+    );
+  const won = recent
+    .slice(-3)
+    .some((l) =>
+      l.moves.some((a, j) => j !== i && a[0] === 1 && l.delta[j] > 0),
+    );
+  if (
+    style === 3 &&
+    (repeated || won) &&
+    Math.random() < (repeated ? 0.81 : 0.62)
+  )
+    return plan([1], "近期有人反复选 1 或靠 1 赢分，尝试封堵。");
+  const choices = [
+    [5, 3, 2, 1],
+    [1, 2, 2, 4, 4, 3, 2],
+    range(limit).map(() => 1),
+    range(6).map((k) => 1 / ((k + 1) ** 0.7 * (1 + count(hist, k + 1)))),
+  ];
+  const x = 1 + weighted(choices[style]);
+  return plan(
+    [x],
+    [
+      "偏向较小数字，偶尔向上试探。",
+      "偏向中小数字，也会回到前三位。",
+      "从全部可选数字中随机选择。",
+      "在 1 至 6 中，给较小且近期较少出现的数字更高权重。",
+    ][style],
+  );
+}
+
+function allocate(c: Config, recent: Log[], i: number, style: number) {
+  const values = zones(c);
+  const pressure = values.map((_, k) =>
+    recent.length
+      ? sum(
+          recent.map((l) =>
+            Math.max(...l.moves.map((a, j) => (i === j ? 0 : a[k]))),
+          ),
+        ) / recent.length
+      : 40,
+  );
+  const weights = values.map((v, k) => {
+    const repeats = recent.filter((l) => top(l.moves[i]) === k).length;
+    const appeal = style === 3 ? v / (10 + pressure[k]) : style === 2 ? 1 : v;
+    return appeal / (1 + repeats * 0.72);
+  });
+  const key = weighted(weights),
+    second = (key + 1 + rand(2)) % 3,
+    rest = 3 - key - second;
+  const a = [0, 0, 0];
+  a[key] = [55 + rand(30), 44 + rand(8), 34 + rand(53), 48 + rand(29)][style];
+  const left = 100 - a[key];
+  a[second] =
+    style === 1 ? Math.min(a[key], left - 3 - rand(10)) : rand(left + 1);
+  a[rest] = left - a[second];
+  // After repeatedly winning a zone, explore a different front.
+  const streak =
+    recent.length >= 3
+      ? values.findIndex((_, k) =>
+          recent
+            .slice(-3)
+            .every((l) =>
+              l.moves.every((b, j) => i === j || b[k] < l.moves[i][k]),
+            ),
+        )
+      : -1;
+  if (streak >= 0 && a[streak] > 25) {
+    const shift = a[streak] - 15 - rand(11);
+    a[streak] -= shift;
+    a[(streak + 1 + rand(2)) % 3] += shift;
+    return plan(
+      a,
+      "连续三轮拿下区域 " + (streak + 1) + "，转移资源试探另一区域。",
+    );
+  }
+  return plan(
+    a,
+    [
+      "按区域价值轮换主攻，随机改变集中度。",
+      "优先经营两个区域，给另一区留少量资源。",
+      "随机调整重心和次要区域的投入。",
+      "比较分值与近期对手的最高投入，降低重复主攻的概率。",
+    ][style],
+  );
+}
+
+function cycle(recent: Log[], hist: number[], i: number, style: number) {
+  const last = recent.at(-1),
+    before = recent.at(-2);
+  if (last && before && style !== 2) {
+    const repeated = last.moves.filter(
+      ([x], j) =>
+        j !== i &&
+        before.moves[j][0] === x &&
+        [last, before].every((l) => (l.moves[i][0] + 1) % 3 === x),
+    );
+    if (repeated.length) {
+      const counter = repeated[rand(repeated.length)][0];
+      return plan(
+        [Math.random() < 0.8 ? (counter + 1) % 3 : rand(3)],
+        "连续被" + hands[counter] + "克制，切到二阶反制并保留随机变化。",
+      );
+    }
+  }
+  if (!last || style === 2 || Math.random() < [0.42, 0.46, 1, 0.27][style])
+    return plan([rand(3)], "随机换招，降低可预测性。");
+  const common = frequent(hist, 3);
+  const pick =
+    style === 0
+      ? weighted([4, 2, 2])
+      : style === 1
+        ? last.delta[i] < 0
+          ? (last.moves[i][0] + 2) % 3
+          : last.moves[i][0]
+        : (common + 1) % 3;
+  return plan(
+    [pick],
+    style === 3
+      ? "针对近期常见的" + hands[common] + "出招。"
+      : style === 1
+        ? "根据上一轮输赢决定是否换招。"
+        : "偏好石头，同时混入其他招式。",
+  );
+}
+
 export function decide(
   c: Config,
   ps: Player[],
@@ -172,152 +446,22 @@ export function decide(
   target: number,
   style: number,
 ): Plan {
-  const n = ps.length,
-    recent = logs.slice(-5);
+  const recent = logs.slice(-5);
   const hist = recent.flatMap((l) =>
     l.moves.filter((_, j) => j !== i).map((a) => a[0]),
   );
-  const smart = style === 3 && !!recent.length;
-  const pick = (a: number[]) => a[style];
-  const plan = (move: Move, why: string, delay = 650 + rand(1300)) => ({
-    move,
-    why,
-    delay,
-  });
-  const mix = "按随机分布选择，不根据本轮对手的行动调整。";
   switch (c.mode) {
-    case 0: {
-      const limit = c.seconds * 1000;
-      const last = recent.map((l) => l.elapsed);
-      const t = smart
-        ? sum(last) / last.length - 300 + rand(800) - 400
-        : limit *
-          ([0.045, 0.35, 0.04, 0.17][style] +
-            Math.random() * [0.14, 0.5, 0.95, 0.28][style]);
-      const delay = Math.min(limit - 10, Math.max(1050, Math.round(t)));
-      return plan(
-        [1],
-        smart
-          ? "依据最近 " + last.length + " 轮的平均结束时间，尝试提前抢夺。"
-          : [
-              "优先抢到奖金，愿意放弃后续增长。",
-              "多等几秒，争取一次获得更高收益。",
-              mix,
-              "没有历史数据，先选择中等等待时间。",
-            ][style],
-        delay,
-      );
-    }
-    case 1: {
-      const b = ps[i].budget,
-        remain = c.rounds - logs.length,
-        avg = b / remain,
-        weight = target / ((c.rounds + 1) / 2);
-      const bid = pick([
-        avg * (1 + Math.random()) * weight,
-        avg * (0.3 + Math.random() * 0.5) * weight,
-        rand(b + 1),
-        smart ? (sum(hist) / hist.length) * weight + 1 : avg,
-      ]);
-      return plan(
-        [Math.min(b, remain === 1 && style !== 2 ? b : Math.round(bid))],
-        remain === 1 && style !== 2
-          ? "最后一轮，用尽剩余筹码。"
-          : [
-              "提高高价值轮次的投入。",
-              "保留筹码，减少早期消耗。",
-              mix,
-              smart
-                ? "参考近期对手均价，再按本轮价值调整。"
-                : "先按剩余轮数均分。",
-            ][style],
-      );
-    }
-    case 2: {
-      const size = c.variant ? 10 : 20;
-      const a = smart ? range(size).map((k) => count(hist, k + 1)) : [],
-        least = a.indexOf(Math.min(...a));
-      return plan(
-        [1 + pick([rand(3), 2 + rand(5), rand(size), smart ? least : rand(5)])],
-        [
-          "优先争夺最小的三个数字。",
-          "避开最热门的 1 和 2。",
-          mix,
-          smart ? "选择近期出现最少的数中最小的一个。" : "先从小数字试探。",
-        ][style],
-      );
-    }
-    case 3: {
-      const base = zones(c);
-      const totals = base.map((_, k) =>
-        sum(recent.flatMap((l) => l.moves.map((a, j) => (i === j ? 0 : a[k])))),
-      );
-      const key = smart ? top(base.map((v, k) => v / (1 + totals[k]))) : 2;
-      const a = rand(101),
-        b = rand(101 - a);
-      const move = [
-        [10, 10, 80],
-        [33, 33, 34],
-        [a, b, 100 - a - b],
-        base.map((_, k) => (k === key ? 60 : 20)),
-      ][style];
-      return plan(
-        move,
-        [
-          "集中资源争夺第三个区域。",
-          "平均分配，避免押注单一区域。",
-          mix,
-          smart ? "偏向近期单位投入对应分值最高的区域。" : "先争取高分区域。",
-        ][style],
-      );
-    }
-    case 4: {
-      const common = frequent(hist, 3);
-      return plan(
-        [
-          pick([
-            rand(10) < 7 ? 0 : rand(3),
-            (recent.at(-1)?.moves[i][0] ?? rand(3)) % 3,
-            rand(3),
-            smart ? (common + 1) % 3 : rand(3),
-          ]),
-        ],
-        [
-          "偏好石头，偶尔换招。",
-          "沿用上一轮的出招。",
-          mix,
-          smart
-            ? "近期对手的 " +
-              hist.length +
-              " 次出招中，" +
-              hands[common] +
-              " 出现 " +
-              count(hist, common) +
-              " 次，选择克制它的招式。"
-            : "先随机试探。",
-        ][style],
-      );
-    }
-    default: {
-      const hidden = recent.map((l) => l.moves[(i + 1) % n][0]),
-        guesses = recent.map((l) => l.moves[(i + n - 1) % n][1]);
-      return plan(
-        [
-          pick([
-            rand(2),
-            1,
-            rand(2),
-            smart ? 1 - frequent(guesses, 2) : rand(2),
-          ]),
-          pick([0, 1, rand(2), smart ? frequent(hidden, 2) : rand(2)]),
-        ],
-        [
-          "优先猜左，争取高回报。",
-          "藏右并猜右，避开左侧风险。",
-          mix,
-          smart ? "避开上家常猜的位置，并预测下家常藏的位置。" : "先随机试探。",
-        ][style],
-      );
-    }
+    case 0:
+      return grab(c, ps.length, recent, i, style);
+    case 1:
+      return bid(c, ps[i].budget, c.rounds - logs.length, target, hist, style);
+    case 2:
+      return unique(c, recent, hist, i, style);
+    case 3:
+      return allocate(c, recent, i, style);
+    case 4:
+      return cycle(recent, hist, i, style);
+    default:
+      return mind(c, ps.length, recent, i, style);
   }
 }

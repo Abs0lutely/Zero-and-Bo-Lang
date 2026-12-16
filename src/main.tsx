@@ -40,6 +40,7 @@ import { Table } from "./Table";
 import "./style.css";
 
 type RecordItem = {
+  solo?: boolean;
   s: Summary;
   me: string;
   when: string;
@@ -127,6 +128,24 @@ function Learn({ m }: { m: number }) {
     </>
   );
 }
+function SavedReview({ rec }: { rec: RecordItem }) {
+  const [show, setShow] = useState(false);
+  return (
+    <>
+      {rec.solo && (
+        <label className="hint-toggle">
+          <input
+            type="checkbox"
+            checked={show}
+            onChange={(e) => setShow(e.target.checked)}
+          />
+          显示电脑策略与决策依据
+        </label>
+      )}
+      <Review {...rec} explain={!!rec.solo && show} />
+    </>
+  );
+}
 function App() {
   const [url, urlTo] = useState<string>(savedServer);
   const source = invite()
@@ -180,6 +199,7 @@ function App() {
                       s: { c, logs, ps },
                       key: v.key,
                       me: x.id,
+                      solo: o.solo,
                       before,
                       change,
                       when: new Date().toLocaleString("zh-CN"),
@@ -573,7 +593,7 @@ function App() {
               </button>
             </>
           ) : modal === "对局复盘" && rec ? (
-            <Review {...rec} />
+            <SavedReview rec={rec} />
           ) : modal === "退出房间" ? (
             <>
               <p>

@@ -21,6 +21,7 @@ import {
 import {
   type Config,
   type Move,
+  valid,
   config,
   defaults,
   describe,
@@ -48,7 +49,7 @@ import {
   condition,
   pct,
 } from "./content";
-import { Round, Score, Review } from "./Review";
+import { Round, Score, Review, roundSummary, History } from "./Review";
 type Props = {
   s: View;
   session: Session;
@@ -146,6 +147,7 @@ function Options({
   );
 }
 function Players({
+  explain,
   s,
   session,
   send,
@@ -155,6 +157,7 @@ function Players({
   session: Session;
   send: (a: Cmd) => void;
   now: number;
+  explain: boolean;
 }) {
   const [style, select] = useState(3);
   const owner = session.id === s.host,
@@ -194,11 +197,17 @@ function Players({
                 {p.auto
                   ? "电脑接管"
                   : p.bot >= 0
-                    ? styles[p.bot]
+                    ? explain
+                      ? styles[p.bot]
+                      : "电脑"
                     : p.id === s.host
                       ? "房主"
                       : "玩家"}
-                {s.locked.includes(p.id) ? " · 已锁定" : ""}
+                {s.locked.includes(p.id)
+                  ? s.phase === "show"
+                    ? " · 已就绪"
+                    : " · 已锁定"
+                  : ""}
                 {!lobby && s.c.mode === 1 ? " · " + p.budget + " 枚" : ""}
               </small>
             </div>
@@ -381,7 +390,7 @@ function Turn({
     j = s.ps.findIndex((p) => p.id === session.id),
     p = s.ps[j];
   const [a, set] = useState<Move>(
-    [[1], [0], [1], [33, 33, 34], [0], [0, 0]][m],
+    [[1], [0], [-1], [33, 33, 34], [0], [-1, -1]][m],
   );
   const [clicked, press] = useState(false);
   const done = s.locked.includes(session.id);
@@ -428,7 +437,7 @@ function Turn({
               {(Math.max(0, elapsed) * rate(c)).toLocaleString("en-US")}
             </div>
             <button
-              className="red grab"
+              className={elapsed < 1 ? "grab preparing" : "grab red"}
               disabled={elapsed < 1 || clicked}
               onClick={() => {
                 press(true);
@@ -581,11 +590,15 @@ function Turn({
             )}
             <button
               className="red wide"
-              disabled={m === 3 && sum(a) !== 100}
+              disabled={!valid(c, a, p)}
               onClick={() => session.submit(a)}
             >
               <Check />
-              锁定 · {describe(m, a)}
+              {a.includes(-1)
+                ? m === 2
+                  ? "请选择数字"
+                  : "请选择藏位和预测"
+                : "锁定 · " + describe(m, a)}
             </button>
           </>
         )}
@@ -619,7 +632,10 @@ export function Table(props: Props) {
       ?.writeText(link)
       .then(() => alert("已复制邀请链接"))
       .catch(() => alert("请分享房间码 " + code));
-  const [review, setReview] = useState(false);
+  const [hints, setHints] = useState(false);
+  const explain = solo && hints;
+  const ready = s.locked.includes(session.id);
+  const action = s.logs.length === c.rounds ? "查看结算" : "下一轮";
   return (
     <>
       <div className="roomtop line">
@@ -698,6 +714,7 @@ export function Table(props: Props) {
                     <p>等待房主选择下一局</p>
                   )}
                   <Review
+                    explain={explain}
                     s={s}
                     me={session.id}
                     before={s.before}
@@ -717,39 +734,60 @@ export function Table(props: Props) {
                   ) : (
                     <div className="reveal" key={s.key}>
                       <h2>第 {s.logs.length} 轮揭晓</h2>
-                      <Round l={s.logs.at(-1)!} c={c} ps={s.ps} />
+                      <p>{roundSummary(s.logs.at(-1)!, c, s.ps)}</p>
+                      <Round
+                        l={s.logs.at(-1)!}
+                        c={c}
+                        ps={s.ps}
+                        explain={explain}
+                      />
                       <button
-                        className="wide"
-                        disabled={!owner}
+                        className="wide red"
+                        disabled={ready}
                         onClick={() => send({ type: "next" })}
                       >
-                        下一轮 ·{" "}
-                        {Math.max(0, Math.ceil((s.until - now) / 1000))} 秒
+                        {solo
+                          ? action
+                          : (ready ? "已就绪" : "就绪") +
+                            " · " +
+                            action +
+                            "（" +
+                            Math.max(0, Math.ceil((s.until - now) / 1000)) +
+                            " 秒）"}
                       </button>
+                      {!solo && (
+                        <small>全员就绪后提前继续，倒计时结束自动继续。</small>
+                      )}
                     </div>
                   )}
                   <details>
                     <summary>玩法规则</summary>
                     <p>{rules(c)}</p>
                   </details>
-                  {!!s.logs.length && (
-                    <details>
-                      <summary>历史回合 · {s.logs.length}</summary>
-                      {s.logs.map((l, i) => (
-                        <div key={i}>
-                          <h4>第 {i + 1} 轮</h4>
-                          <Round l={l} ps={s.ps} c={c} />
-                        </div>
-                      ))}
-                    </details>
-                  )}
+                  <History s={s} explain={explain} />
                 </>
               )}
             </>
           )}
         </section>
         <aside>
-          <Players s={s} session={session} send={send} now={now} />
+          {solo && (
+            <label className="hint-toggle">
+              <input
+                type="checkbox"
+                checked={hints}
+                onChange={(e) => setHints(e.target.checked)}
+              />
+              显示电脑策略与决策依据
+            </label>
+          )}
+          <Players
+            explain={explain}
+            s={s}
+            session={session}
+            send={send}
+            now={now}
+          />
           {!solo && <Chat s={s} send={send} id={session.id} />}
         </aside>
       </div>

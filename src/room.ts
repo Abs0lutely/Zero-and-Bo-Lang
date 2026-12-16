@@ -63,12 +63,25 @@ export function settings(c: Config) {
 }
 const sample = (c: Config, ps: Player[], logs: Log[]) =>
   structuredClone({ c, ps, logs });
-const bots = ["赤焰", "青岚", "流星", "灵犀"];
+const bots = [
+  "赤焰",
+  "青岚",
+  "流星",
+  "灵犀",
+  "北辰",
+  "白露",
+  "飞羽",
+  "海棠",
+  "星河",
+  "长风",
+];
 function insist(ok: unknown, msg = "操作无效") {
   if (!ok) throw new Error(msg);
 }
 export class Room {
   listed = false;
+  manualReveal = false;
+  ready: string[] = [];
   s: State = {
     host: "",
     phase: "lobby",
@@ -95,9 +108,9 @@ export class Room {
   }
   view(id: string, now = Date.now()): View {
     const s = this.s;
-    const locked = Object.keys(this.sealed).filter(
-      (k) => s.c.talk !== 2 || k === id,
-    );
+    const locked = (
+      s.phase === "show" ? this.ready : Object.keys(this.sealed)
+    ).filter((k) => s.c.talk !== 2 || k === id);
     return {
       ...s,
       at: now,
@@ -119,6 +132,7 @@ export class Room {
   restore(v: View, host: string, now: number) {
     const { opening, locked, ...s } = structuredClone(v);
     this.s = s;
+    this.ready = s.phase === "show" ? locked : [];
     s.host = host;
     s.ps.forEach((p) => {
       if (p.id !== host && p.bot < 0 && !p.away) this.offline[p.id] = now;
@@ -233,6 +247,12 @@ export class Room {
       this.tick(now);
       return;
     }
+    if (a.type === "next") {
+      insist(s.phase === "show");
+      if (!this.ready.includes(id)) this.ready.push(id);
+      this.tick(now);
+      return;
+    }
     insist(owner, "仅房主可操作");
     if (a.type === "mute") {
       s.muted = s.muted.includes(a.id)
@@ -247,11 +267,6 @@ export class Room {
       s.before = undefined;
       s.change = "";
       s.ps = s.ps.filter((q) => !q.away).map((q) => human(q.id, q.name, q.bot));
-      return;
-    }
-    if (a.type === "next") {
-      insist(s.phase === "show");
-      this.turn(now);
       return;
     }
     if (a.type === "experiment" || a.type === "again") {
@@ -290,14 +305,12 @@ export class Room {
         if (q) {
           insist(q.bot >= 0);
           q.bot = a.style;
-          q.name = bots[a.style] + q.name.slice(2);
         } else {
           insist(s.ps.length < 8, "房间已满");
-          const k = range(8).find(
-            (i) =>
-              !s.ps.some((x) => x.bot >= 0 && x.name.endsWith(String(i + 1))),
-          )!;
-          s.ps.push(human(uid(), bots[a.style] + (k + 1), a.style));
+          const available = bots.filter(
+            (name) => !s.ps.some((p) => p.name === name),
+          );
+          s.ps.push(human(uid(), available[rand(available.length)], a.style));
         }
         break;
       }
@@ -385,8 +398,16 @@ export class Room {
         dirty = true;
       }
     }
-    if (s.phase === "show" && now >= s.until) {
-      this.turn(now);
+    if (s.phase === "show") {
+      const allReady =
+        this.ready.length > 0 &&
+        s.ps.every(
+          (p) => p.bot >= 0 || p.auto || p.away || this.ready.includes(p.id),
+        );
+      if (!allReady && (this.manualReveal || now < s.until)) return dirty;
+      this.ready = [];
+      if (s.logs.length >= s.c.rounds) s.phase = "end";
+      else this.turn(now);
       return true;
     }
     if (s.phase !== "turn") return dirty;
@@ -431,13 +452,17 @@ export class Room {
       const move = this.moves[p.id];
       const missing = !move && c.mode !== 0;
       reasons.push(
-        missing ? "超时，使用默认行动。" : this.plans[p.id]?.why || "",
+        missing
+          ? c.mode === 4
+            ? "超时，随机出招。"
+            : "超时，使用默认行动。"
+          : this.plans[p.id]?.why || "",
       );
       p.miss = missing ? p.miss + 1 : 0;
       if (p.miss >= 2) p.auto = true;
       return c.mode === 0
         ? [p.id === winner ? elapsed : 0]
-        : move || defaultsMove[c.mode];
+        : move || (c.mode === 4 ? [rand(3)] : defaultsMove[c.mode]);
     });
     const target = c.mode === 1 ? s.targets[s.logs.length] : 0;
     const delta = settle(c, moves, target);
@@ -446,8 +471,9 @@ export class Room {
       if (c.mode === 1) p.budget -= moves[i][0];
     });
     s.logs.push({ moves, delta, reasons, elapsed, target });
-    s.phase = s.logs.length >= c.rounds ? "end" : "show";
-    s.until = now + 5500;
+    s.phase = "show";
+    this.ready = [];
+    s.until = this.manualReveal ? 0 : now + 15000;
     this.revealBy = 0;
     this.sealed = {};
     this.moves = {};
